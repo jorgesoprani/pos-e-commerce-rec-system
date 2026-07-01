@@ -113,6 +113,16 @@ function encodeUser(user, context) {
                 context.dimentions,
             ]);
     }
+
+    return tf.concat1d([
+        tf.zeros([1]),
+        tf.tensor1d([
+            normalize(user.age, context.minAge, context.maxAge)
+            * WEIGHTS.age
+        ]),
+        tf.zeros([context.numCategories]),
+        tf.zeros([context.numColors]),
+    ]).reshape([1, context.dimentions]);
 }
 
 function createTrainingData(context) {
@@ -196,6 +206,8 @@ async function configureNeuralNetAndTrain(trainData) {
             }
         }
     });
+
+    return model;
 }
 
 async function trainModel({ users }) {
@@ -224,19 +236,39 @@ async function trainModel({ users }) {
 
 
 }
-function recommend(user, ctx) {
-    console.log('will recommend for user:', user)
-    // postMessage({
-    //     type: workerEvents.recommend,
-    //     user,
-    //     recommendations: []
-    // });
+function recommend({ user }) {
+    console.log('will recommend for user:', user, _model);
+
+    if (!_model) {
+        return;
+    }
+    const context = _globalCtx;
+
+    const userVector = encodeUser(user, context).dataSync();
+    const inputs = context.productVectors.map(({ vector }) => {
+        return [...userVector, ...vector];
+    });
+    const inputTensor = tf.tensor2d(inputs);
+    const predictions = _model.predict(inputTensor);
+    const scores = predictions.dataSync();
+    const recommendations = context.productVectors.map((product, index) => ({
+        ...product.meta,
+        name: product.name,
+        score: scores[index],
+    }))
+        .sort((a, b) => b.score - a.score);
+
+    postMessage({
+        type: workerEvents.recommend,
+        user,
+        recommendations,
+    });
 }
 
 
 const handlers = {
     [workerEvents.trainModel]: trainModel,
-    [workerEvents.recommend]: d => recommend(d.user, _globalCtx),
+    [workerEvents.recommend]: recommend,
 };
 
 self.onmessage = e => {
